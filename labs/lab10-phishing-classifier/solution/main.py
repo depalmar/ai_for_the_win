@@ -86,7 +86,7 @@ def explore_data(df: pd.DataFrame) -> None:
     total = len(df)
     for label, count in label_counts.items():
         label_name = "Phishing" if label == 1 else "Legitimate"
-        print(f"  {label_name}: {count} ({count/total:.1%})")
+        print(f"  {label_name}: {count} ({count / total:.1%})")
 
     # Average text length
     print("\nAverage text length:")
@@ -236,8 +236,27 @@ ATTACHMENT_LURE_WORDS = [
 # File types commonly used to deliver malware (executables, scripts,
 # macro-enabled Office docs, archives and disk images that bypass filters)
 RISKY_EXTENSIONS = [
-    "exe", "scr", "msi", "bat", "cmd", "ps1", "vbs", "js", "jse", "wsf", "hta",
-    "lnk", "iso", "img", "vhd", "zip", "rar", "7z", "docm", "xlsm", "pptm",
+    "exe",
+    "scr",
+    "msi",
+    "bat",
+    "cmd",
+    "ps1",
+    "vbs",
+    "js",
+    "jse",
+    "wsf",
+    "hta",
+    "lnk",
+    "iso",
+    "img",
+    "vhd",
+    "zip",
+    "rar",
+    "7z",
+    "docm",
+    "xlsm",
+    "pptm",
 ]
 
 
@@ -255,9 +274,7 @@ def _keyword_pattern(keywords: List[str]) -> re.Pattern:
 URGENCY_PATTERN = _keyword_pattern(URGENCY_WORDS)
 SENSITIVE_PATTERN = _keyword_pattern(SENSITIVE_WORDS)
 ATTACHMENT_LURE_PATTERN = _keyword_pattern(ATTACHMENT_LURE_WORDS)
-RISKY_FILE_PATTERN = re.compile(
-    rf"\w\.(?:{'|'.join(RISKY_EXTENSIONS)})\b", re.IGNORECASE
-)
+RISKY_FILE_PATTERN = re.compile(rf"\w\.(?:{'|'.join(RISKY_EXTENSIONS)})\b", re.IGNORECASE)
 
 # A URL is either scheme-prefixed (http://...), www-prefixed, or a bare
 # domain followed by a path (paypa1-secure.com/verify). The lookbehind skips
@@ -526,17 +543,17 @@ def evaluate_model(
 
     print("\nConfusion Matrix:")
     cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
-    print(f"  TN: {cm[0,0]}  FP: {cm[0,1]}")
-    print(f"  FN: {cm[1,0]}  TP: {cm[1,1]}")
+    print(f"  TN: {cm[0, 0]}  FP: {cm[0, 1]}")
+    print(f"  FN: {cm[1, 0]}  TP: {cm[1, 1]}")
 
     # Feature importance (for numeric features only)
     if model is not None and hasattr(model, "feature_importances_") and feature_names:
         print("\nTop 10 Important Features:")
-        importances = model.feature_importances_[-len(feature_names) :]
+        importances = model.feature_importances_[-len(feature_names) :]  # noqa: E203 (black)
         indices = np.argsort(importances)[::-1][:10]
         for i, idx in enumerate(indices):
             if idx < len(feature_names):
-                print(f"  {i+1}. {feature_names[idx]}: {importances[idx]:.4f}")
+                print(f"  {i + 1}. {feature_names[idx]}: {importances[idx]:.4f}")
 
     return {
         "accuracy": accuracy,

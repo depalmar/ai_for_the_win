@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for Lab 01: Phishing Email Classifier."""
+"""Tests for Lab 10: Phishing Email Classifier."""
 
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -20,7 +19,7 @@ sys.path = [p for p in sys.path if "/labs/lab" not in p]
 lab_path = str(Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "solution")
 sys.path.insert(0, lab_path)
 
-from main import (
+from main import (  # noqa: E402 - must follow the sys.path setup above
     build_feature_matrix,
     evaluate_model,
     extract_custom_features,
@@ -31,7 +30,9 @@ from main import (
     train_classifier,
 )
 
-LAB_DATA = Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "data" / "emails.csv"
+LAB_DATA = (
+    Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "data" / "emails.csv"
+)
 
 
 @pytest.fixture
