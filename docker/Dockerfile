@@ -40,10 +40,14 @@ RUN pip install pip==24.3.1 && pip install --no-cache-dir -r /tmp/requirements.t
 
 # Install additional ML/AI packages (versions pinned for reproducibility)
 # Note: chromadb must be >=1.0.0 to avoid tokenizers conflict with transformers
+# transformers 5.x needs sentence-transformers >=5.2 (5.0-5.1 cap transformers <5);
+# sentence-transformers stays <6 to match the root requirements.txt.
+# These pins are not in any manifest, so Dependabot never flags them: recheck
+# advisories when bumping (torch >=2.13 and transformers >=5.10 clear current ones).
 RUN pip install --no-cache-dir \
-    torch==2.6.0 \
-    transformers==4.48.3 \
-    sentence-transformers==5.0.0 \
+    torch==2.15.0 \
+    transformers==5.24.1 \
+    sentence-transformers==5.7.0 \
     langchain==1.0.0 \
     langchain-community==0.4.1 \
     openai==1.66.3 \
