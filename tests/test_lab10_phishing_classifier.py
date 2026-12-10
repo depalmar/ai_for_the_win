@@ -21,12 +21,17 @@ sys.path.insert(0, lab_path)
 
 from main import (  # noqa: E402 - must follow the sys.path setup above
     build_feature_matrix,
+    count_risky_files,
+    count_urls,
     evaluate_model,
     extract_custom_features,
+    has_attachment_lure,
+    has_urgency,
     load_data,
     predict_phishing,
     preprocess_dataset,
     preprocess_text,
+    requests_sensitive_info,
     train_classifier,
 )
 
@@ -209,6 +214,54 @@ class TestPhishingDetection:
         # Model should predict at least one of each class
         assert 0 in predictions
         assert 1 in predictions
+
+
+class TestKeywordAndUrlFeatures:
+    """Keyword features match whole words; URLs count with or without a scheme."""
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Act immediately or your account will be closed", 1),
+            ("Immediate action required on your mailbox", 1),
+            ("I confirmed the dinner reservation for Friday", 0),
+            ("This is an important update about the holiday party", 0),
+        ],
+    )
+    def test_has_urgency(self, text, expected):
+        assert has_urgency(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Enter your PIN to unlock the account", 1),
+            ("Your shopping order has shipped", 0),
+        ],
+    )
+    def test_requests_sensitive_info(self, text, expected):
+        assert requests_sensitive_info(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Sign in at http://evil.example/login now", 1),
+            ("Sign in at paypa1-secure.com/verify now", 1),
+            ("Visit www.example-bank.com for details", 1),
+            ("Email jane.doe@company.com with questions", 0),
+            ("The report is in invoice.zip", 0),
+        ],
+    )
+    def test_count_urls(self, text, expected):
+        assert count_urls(text) == expected
+
+    def test_attachment_lure_and_risky_files(self):
+        lure = "Open the attached Invoice.docm and enable macros"
+        assert has_attachment_lure(lure) == 1
+        assert count_risky_files(lure) == 1
+
+        benign = "Lunch is at noon in the cafeteria"
+        assert has_attachment_lure(benign) == 0
+        assert count_risky_files(benign) == 0
 
 
 @pytest.fixture(scope="module")

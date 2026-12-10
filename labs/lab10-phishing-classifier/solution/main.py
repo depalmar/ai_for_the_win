@@ -185,7 +185,9 @@ def preprocess_dataset(df: pd.DataFrame) -> pd.DataFrame:
 # Legitimate businesses rarely demand immediate action via email
 URGENCY_WORDS = [
     "urgent",
+    # Matching is whole-word, so list word forms separately
     "immediate",
+    "immediately",
     "action required",
     "act now",
     "limited time",
