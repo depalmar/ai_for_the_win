@@ -25,9 +25,13 @@ from main import (
     evaluate_model,
     extract_custom_features,
     load_data,
+    predict_phishing,
+    preprocess_dataset,
     preprocess_text,
     train_classifier,
 )
+
+LAB_DATA = Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "data" / "emails.csv"
 
 
 @pytest.fixture
@@ -204,6 +208,65 @@ class TestPhishingDetection:
         # Model should predict at least one of each class
         assert 0 in predictions
         assert 1 in predictions
+
+
+@pytest.fixture(scope="module")
+def trained_lab_model():
+    """Train the classifier once on the lab's own dataset."""
+    df = preprocess_dataset(load_data(str(LAB_DATA)))
+    X, vectorizer = build_feature_matrix(df)
+    model = train_classifier(X, df["label"])
+    return model, vectorizer
+
+
+class TestRealisticEmails:
+    """End-to-end predictions on realistic, unseen emails (1 = phishing/malicious, 0 = benign)."""
+
+    MALWARE_LINK_EMAIL = (
+        "Your DHL shipment is on hold due to an incomplete address. Download the delivery "
+        "form and run it to reschedule: http://dhl-parcel-track.top/Delivery_Form.exe"
+    )
+    MALWARE_ATTACHMENT_EMAIL = (
+        "Hello, please find attached the overdue invoice INV-20931. Open the attached "
+        "Invoice_20931.zip and enable macros to view the document. The archive password is 4471."
+    )
+    BENIGN_EMAIL = (
+        "Hi team, the agenda for Thursday's planning meeting is in the shared drive. "
+        "Lunch will be provided. Thanks, Maria"
+    )
+    PHISHING_LINK_EMAIL = (
+        "Your Microsoft 365 password expires today. To keep your current password, sign in "
+        "here: http://micros0ft-365-login.com/keep-password"
+    )
+
+    def test_malware_delivery_link_is_flagged(self, trained_lab_model):
+        """An email pushing a link to an executable payload is classified malicious."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.MALWARE_LINK_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
+
+    def test_malware_delivery_attachment_is_flagged(self, trained_lab_model):
+        """An invoice lure asking to open a zipped attachment and enable macros is malicious,
+        even though it contains no URL."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.MALWARE_ATTACHMENT_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
+
+    def test_benign_email_is_not_flagged(self, trained_lab_model):
+        """A routine internal email with no links or requests is classified legitimate."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.BENIGN_EMAIL)
+        assert prediction == 0
+        assert 0.5 <= confidence <= 1.0
+
+    def test_phishing_link_is_flagged(self, trained_lab_model):
+        """A credential-harvesting email with a typosquatted login link is classified phishing."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.PHISHING_LINK_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
 
 
 if __name__ == "__main__":

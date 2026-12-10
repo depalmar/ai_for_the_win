@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lab 01: Phishing Email Classifier - Solution
+Lab 10: Phishing Email Classifier - Solution
 
 This lab implements a machine learning-based phishing email classifier.
 
@@ -8,7 +8,8 @@ The classifier uses two types of features:
 1. TF-IDF (Term Frequency-Inverse Document Frequency): Captures which words
    appear in the email and how unique they are across all emails
 2. Custom features: Domain-specific indicators like urgency language,
-   URL counts, and requests for sensitive information
+   URL counts, requests for sensitive information, and malware-delivery
+   lures (attachments, macros, risky file types)
 
 Together, these features help the model distinguish phishing emails
 (designed to trick users) from legitimate business emails.
@@ -23,7 +24,7 @@ import numpy as np
 import pandas as pd
 from nltk.corpus import stopwords
 from nltk.stem import PorterStemmer
-from scipy.sparse import hstack
+from scipy.sparse import csr_matrix, hstack
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import accuracy_score, classification_report, confusion_matrix
@@ -35,7 +36,10 @@ try:
     stopwords.words("english")
 except LookupError:
     nltk.download("stopwords")
-    nltk.download("punkt")
+
+# Build these once at import time; recreating them for every email is slow
+STOP_WORDS = set(stopwords.words("english"))
+STEMMER = PorterStemmer()
 
 
 # =============================================================================
@@ -147,14 +151,12 @@ def preprocess_text(text: str) -> str:
 
     # Remove stopwords - common words that appear equally in both classes
     # Examples: "the", "and", "is", "to" - these don't indicate phishing
-    stop_words = set(stopwords.words("english"))
-    words = [w for w in words if w not in stop_words and len(w) > 2]
+    words = [w for w in words if w not in STOP_WORDS and len(w) > 2]
 
     # Stemming - reduce words to their root form
     # "verifying" → "verifi", "verification" → "verifi"
     # This helps the model recognize related words as the same concept
-    stemmer = PorterStemmer()
-    words = [stemmer.stem(w) for w in words]
+    words = [STEMMER.stem(w) for w in words]
 
     return " ".join(words)
 
@@ -193,8 +195,6 @@ URGENCY_WORDS = [
     "confirm",
     "alert",
     "warning",
-    "attention",
-    "important",
     "critical",
     "deadline",
     "asap",
@@ -218,18 +218,71 @@ SENSITIVE_WORDS = [
     "payment",
 ]
 
+# Malware-delivery lures - the email's goal is to get a file opened or run,
+# not to steal credentials. Often there's no link at all, just an attachment.
+ATTACHMENT_LURE_WORDS = [
+    "attached",
+    "attachment",
+    "open the file",
+    "enable macros",
+    "enable content",
+    "enable editing",
+    "archive password",
+    "zip password",
+    "download the",
+    "run the",
+]
+
+# File types commonly used to deliver malware (executables, scripts,
+# macro-enabled Office docs, archives and disk images that bypass filters)
+RISKY_EXTENSIONS = [
+    "exe", "scr", "msi", "bat", "cmd", "ps1", "vbs", "js", "jse", "wsf", "hta",
+    "lnk", "iso", "img", "vhd", "zip", "rar", "7z", "docm", "xlsm", "pptm",
+]
+
+
+def _keyword_pattern(keywords: List[str]) -> re.Pattern:
+    """
+    Build one case-insensitive regex that matches any keyword as whole words.
+
+    Plain substring matching causes false positives: "pin" would match
+    "shopping" and "confirm" would match "confirmed reservation".
+    """
+    alternatives = "|".join(re.escape(k) for k in keywords)
+    return re.compile(rf"\b(?:{alternatives})\b", re.IGNORECASE)
+
+
+URGENCY_PATTERN = _keyword_pattern(URGENCY_WORDS)
+SENSITIVE_PATTERN = _keyword_pattern(SENSITIVE_WORDS)
+ATTACHMENT_LURE_PATTERN = _keyword_pattern(ATTACHMENT_LURE_WORDS)
+RISKY_FILE_PATTERN = re.compile(
+    rf"\w\.(?:{'|'.join(RISKY_EXTENSIONS)})\b", re.IGNORECASE
+)
+
+# A URL is either scheme-prefixed (http://...), www-prefixed, or a bare
+# domain followed by a path (paypa1-secure.com/verify). The lookbehind skips
+# email addresses; requiring a path on bare domains skips filenames like
+# "invoice.zip".
+URL_PATTERN = re.compile(
+    r"https?://[^\s<>\"{}|\\^`\[\]]+"
+    r"|(?<![@\w.-])www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+[^\s<>\"]*"
+    r"|(?<![@\w./-])[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}/[^\s<>\"]*",
+    re.IGNORECASE,
+)
+
 
 def count_urls(text: str) -> int:
     """
-    Count number of URLs in text.
+    Count number of URLs in text, including ones written without http://.
 
     Why this matters:
     - Phishing emails often contain multiple URLs trying to get clicks
     - Legitimate emails typically have 0-2 relevant URLs
     - Many URLs in an email is suspicious
+    - Attackers often drop the scheme ("paypa1-secure.com/verify") because
+      mail clients still auto-link it
     """
-    url_pattern = r'https?://[^\s<>"{}|\\^`\[\]]+'
-    return len(re.findall(url_pattern, str(text)))
+    return len(URL_PATTERN.findall(str(text)))
 
 
 def has_urgency(text: str) -> int:
@@ -243,8 +296,7 @@ def has_urgency(text: str) -> int:
 
     Returns: 1 if urgency words found, 0 otherwise
     """
-    text_lower = str(text).lower()
-    return int(any(word in text_lower for word in URGENCY_WORDS))
+    return int(bool(URGENCY_PATTERN.search(str(text))))
 
 
 def requests_sensitive_info(text: str) -> int:
@@ -258,8 +310,35 @@ def requests_sensitive_info(text: str) -> int:
 
     Returns: 1 if sensitive info requested, 0 otherwise
     """
-    text_lower = str(text).lower()
-    return int(any(word in text_lower for word in SENSITIVE_WORDS))
+    return int(bool(SENSITIVE_PATTERN.search(str(text))))
+
+
+def has_attachment_lure(text: str) -> int:
+    """
+    Check if text pushes the reader to open, enable or run a file.
+
+    Why this matters:
+    - Malware delivery emails ("open the attached invoice and enable
+      macros") often contain no links, so URL features miss them
+    - Password-protected archives are used to slip past attachment scanners
+
+    Returns: 1 if attachment lure language found, 0 otherwise
+    """
+    return int(bool(ATTACHMENT_LURE_PATTERN.search(str(text))))
+
+
+def count_risky_files(text: str) -> int:
+    """
+    Count references to file types commonly used to deliver malware.
+
+    Why this matters:
+    - Legitimate business email rarely asks you to run an .exe or open a
+      macro-enabled .docm, and links ending in .exe or .iso are a strong
+      malware signal
+
+    Returns: number of risky file references
+    """
+    return len(RISKY_FILE_PATTERN.findall(str(text)))
 
 
 def calculate_caps_ratio(text: str) -> float:
@@ -306,6 +385,8 @@ def extract_custom_features(df: pd.DataFrame) -> pd.DataFrame:
     features["word_count"] = df["text"].str.split().str.len()
     features["caps_ratio"] = df["text"].apply(calculate_caps_ratio)
     features["has_html"] = df["text"].apply(has_html)
+    features["has_attachment_lure"] = df["text"].apply(has_attachment_lure)
+    features["risky_file_count"] = df["text"].apply(count_risky_files)
     features["exclamation_count"] = df["text"].str.count("!")
     features["question_count"] = df["text"].str.count(r"\?")
 
@@ -329,7 +410,7 @@ def extract_custom_features(df: pd.DataFrame) -> pd.DataFrame:
 
 def build_feature_matrix(
     df: pd.DataFrame, vectorizer: TfidfVectorizer = None
-) -> Tuple[np.ndarray, TfidfVectorizer]:
+) -> Tuple[csr_matrix, TfidfVectorizer]:
     """
     Build complete feature matrix from raw DataFrame.
 
@@ -343,32 +424,14 @@ def build_feature_matrix(
     - Custom features encode expert knowledge about phishing
     - Together they're more powerful than either alone
     """
-    # Extract custom features
-    features_df = extract_custom_features(df)
-
-    # Create or use existing vectorizer
-    if vectorizer is None:
-        vectorizer = TfidfVectorizer(max_features=1000, ngram_range=(1, 2), min_df=2, max_df=0.95)
-        fit = True
-    else:
-        fit = False
-
     # Ensure we have clean_text column
     if "clean_text" not in df.columns:
         df = df.copy()
         df["clean_text"] = df["text"].apply(preprocess_text)
 
-    # Transform text
-    if fit:
-        tfidf_features = vectorizer.fit_transform(df["clean_text"])
-    else:
-        tfidf_features = vectorizer.transform(df["clean_text"])
-
-    # Combine with numeric features
-    numeric_features = features_df.values
-    X_combined = hstack([tfidf_features, numeric_features])
-
-    return X_combined, vectorizer
+    # Fit a new vectorizer only when one wasn't supplied
+    fit = vectorizer is None
+    return create_feature_matrix(df, extract_custom_features(df), vectorizer, fit=fit)
 
 
 def create_feature_matrix(
@@ -376,7 +439,7 @@ def create_feature_matrix(
     features_df: pd.DataFrame,
     vectorizer: TfidfVectorizer = None,
     fit: bool = True,
-) -> Tuple[np.ndarray, TfidfVectorizer]:
+) -> Tuple[csr_matrix, TfidfVectorizer]:
     """Combine TF-IDF text features with extracted numeric features.
 
     Note: This is a lower-level function. Consider using build_feature_matrix() instead.
@@ -393,13 +456,13 @@ def create_feature_matrix(
         tfidf_features = vectorizer.transform(df["clean_text"])
 
     # Combine with numeric features
-    numeric_features = features_df.values
-    X_combined = hstack([tfidf_features, numeric_features])
+    numeric_features = features_df.values.astype(float)
+    X_combined = hstack([tfidf_features, numeric_features]).tocsr()
 
     return X_combined, vectorizer
 
 
-def train_classifier(X_train: np.ndarray, y_train: np.ndarray) -> RandomForestClassifier:
+def train_classifier(X_train: csr_matrix, y_train: np.ndarray) -> RandomForestClassifier:
     """Train a Random Forest classifier."""
     model = RandomForestClassifier(
         n_estimators=150,
@@ -434,6 +497,7 @@ def evaluate_model(
     """
 
     # Determine which signature is being used
+    model = None
     if hasattr(model_or_y_true, "predict"):
         # Signature 2: model, X_test, y_test, feature_names
         model = model_or_y_true
@@ -452,15 +516,21 @@ def evaluate_model(
     accuracy = accuracy_score(y_true, y_pred)
 
     print("\nClassification Report:")
-    print(classification_report(y_true, y_pred, target_names=["Legitimate", "Phishing"]))
+    # Pass labels explicitly so a test set containing only one class
+    # still produces a 2x2 matrix instead of crashing on cm[1, 1]
+    print(
+        classification_report(
+            y_true, y_pred, labels=[0, 1], target_names=["Legitimate", "Phishing"], zero_division=0
+        )
+    )
 
     print("\nConfusion Matrix:")
-    cm = confusion_matrix(y_true, y_pred)
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
     print(f"  TN: {cm[0,0]}  FP: {cm[0,1]}")
     print(f"  FN: {cm[1,0]}  TP: {cm[1,1]}")
 
     # Feature importance (for numeric features only)
-    if "model" in locals() and hasattr(model, "feature_importances_") and feature_names:
+    if model is not None and hasattr(model, "feature_importances_") and feature_names:
         print("\nTop 10 Important Features:")
         importances = model.feature_importances_[-len(feature_names) :]
         indices = np.argsort(importances)[::-1][:10]
@@ -501,7 +571,10 @@ def predict_phishing(
     # Predict
     prediction = model.predict(X)[0]
     probabilities = model.predict_proba(X)[0]
-    confidence = probabilities[prediction]
+    # Look up the column for the predicted class rather than assuming
+    # column index == label value
+    class_index = list(model.classes_).index(prediction)
+    confidence = probabilities[class_index]
 
     return int(prediction), float(confidence)
 
@@ -514,7 +587,7 @@ def predict_phishing(
 def main():
     """Main execution flow."""
     print("=" * 60)
-    print("Lab 01: Phishing Email Classifier - SOLUTION")
+    print("Lab 10: Phishing Email Classifier - SOLUTION")
     print("=" * 60)
 
     # Create sample data if needed
