@@ -47,7 +47,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install pip==24.3.1
-          pip install pytest==9.0.2 pytest-html==4.1.1
+          # pyyaml: TestIndexMdConsistency reads docs/_data/labs.yml
+          pip install pytest==9.0.2 pytest-html==4.1.1 pyyaml==6.0.4
 
       - name: Run curriculum integrity tests
         run: |
