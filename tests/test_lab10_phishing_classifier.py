@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Tests for Lab 01: Phishing Email Classifier."""
+"""Tests for Lab 10: Phishing Email Classifier."""
 
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
 
@@ -20,13 +19,24 @@ sys.path = [p for p in sys.path if "/labs/lab" not in p]
 lab_path = str(Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "solution")
 sys.path.insert(0, lab_path)
 
-from main import (
+from main import (  # noqa: E402 - must follow the sys.path setup above
     build_feature_matrix,
+    count_risky_files,
+    count_urls,
     evaluate_model,
     extract_custom_features,
+    has_attachment_lure,
+    has_urgency,
     load_data,
+    predict_phishing,
+    preprocess_dataset,
     preprocess_text,
+    requests_sensitive_info,
     train_classifier,
+)
+
+LAB_DATA = (
+    Path(__file__).parent.parent / "labs" / "lab10-phishing-classifier" / "data" / "emails.csv"
 )
 
 
@@ -204,6 +214,113 @@ class TestPhishingDetection:
         # Model should predict at least one of each class
         assert 0 in predictions
         assert 1 in predictions
+
+
+class TestKeywordAndUrlFeatures:
+    """Keyword features match whole words; URLs count with or without a scheme."""
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Act immediately or your account will be closed", 1),
+            ("Immediate action required on your mailbox", 1),
+            ("I confirmed the dinner reservation for Friday", 0),
+            ("This is an important update about the holiday party", 0),
+        ],
+    )
+    def test_has_urgency(self, text, expected):
+        assert has_urgency(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Enter your PIN to unlock the account", 1),
+            ("Your shopping order has shipped", 0),
+        ],
+    )
+    def test_requests_sensitive_info(self, text, expected):
+        assert requests_sensitive_info(text) == expected
+
+    @pytest.mark.parametrize(
+        "text, expected",
+        [
+            ("Sign in at http://evil.example/login now", 1),
+            ("Sign in at paypa1-secure.com/verify now", 1),
+            ("Visit www.example-bank.com for details", 1),
+            ("Email jane.doe@company.com with questions", 0),
+            ("The report is in invoice.zip", 0),
+        ],
+    )
+    def test_count_urls(self, text, expected):
+        assert count_urls(text) == expected
+
+    def test_attachment_lure_and_risky_files(self):
+        lure = "Open the attached Invoice.docm and enable macros"
+        assert has_attachment_lure(lure) == 1
+        assert count_risky_files(lure) == 1
+
+        benign = "Lunch is at noon in the cafeteria"
+        assert has_attachment_lure(benign) == 0
+        assert count_risky_files(benign) == 0
+
+
+@pytest.fixture(scope="module")
+def trained_lab_model():
+    """Train the classifier once on the lab's own dataset."""
+    df = preprocess_dataset(load_data(str(LAB_DATA)))
+    X, vectorizer = build_feature_matrix(df)
+    model = train_classifier(X, df["label"])
+    return model, vectorizer
+
+
+class TestRealisticEmails:
+    """End-to-end predictions on realistic, unseen emails (1 = phishing/malicious, 0 = benign)."""
+
+    MALWARE_LINK_EMAIL = (
+        "Your DHL shipment is on hold due to an incomplete address. Download the delivery "
+        "form and run it to reschedule: http://dhl-parcel-track.top/Delivery_Form.exe"
+    )
+    MALWARE_ATTACHMENT_EMAIL = (
+        "Hello, please find attached the overdue invoice INV-20931. Open the attached "
+        "Invoice_20931.zip and enable macros to view the document. The archive password is 4471."
+    )
+    BENIGN_EMAIL = (
+        "Hi team, the agenda for Thursday's planning meeting is in the shared drive. "
+        "Lunch will be provided. Thanks, Maria"
+    )
+    PHISHING_LINK_EMAIL = (
+        "Your Microsoft 365 password expires today. To keep your current password, sign in "
+        "here: http://micros0ft-365-login.com/keep-password"
+    )
+
+    def test_malware_delivery_link_is_flagged(self, trained_lab_model):
+        """An email pushing a link to an executable payload is classified malicious."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.MALWARE_LINK_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
+
+    def test_malware_delivery_attachment_is_flagged(self, trained_lab_model):
+        """An invoice lure asking to open a zipped attachment and enable macros is malicious,
+        even though it contains no URL."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.MALWARE_ATTACHMENT_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
+
+    def test_benign_email_is_not_flagged(self, trained_lab_model):
+        """A routine internal email with no links or requests is classified legitimate."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.BENIGN_EMAIL)
+        assert prediction == 0
+        assert 0.5 <= confidence <= 1.0
+
+    def test_phishing_link_is_flagged(self, trained_lab_model):
+        """A credential-harvesting email with a typosquatted login link is classified phishing."""
+        model, vectorizer = trained_lab_model
+        prediction, confidence = predict_phishing(model, vectorizer, self.PHISHING_LINK_EMAIL)
+        assert prediction == 1
+        assert 0.5 <= confidence <= 1.0
 
 
 if __name__ == "__main__":
