@@ -29,7 +29,7 @@ altair>=5.0.0
 # Jupyter
 jupyterlab>=4.0.0
 ipywidgets>=8.0.0
-jupyter-dash>=0.4.0
+jupyter-dash>=0.4.2
 
 # Data Processing
 pyarrow>=12.0.0
